@@ -28,3 +28,6 @@ scripts/export_user_activity_last_month.py
 frontend/node_modules/
 frontend/dist/
 frontend/.env.local
+
+# Generated festival usage reports contain customer messages and contact details.
+reports/festival_usage/

@@ -221,6 +221,90 @@ class YtdKpiReportTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(rows[1][:3], ["Oct-26", "01-10-2026", "919876543210"])
         self.assertEqual(rows[1][4], 3)
 
+    def test_feature_usage_period_keeps_exact_inception_and_advances_through_today(self):
+        first = date(2025, 9, 25)
+        for today in (date(2025, 9, 25), date(2026, 1, 1), date(2026, 11, 25)):
+            with self.subTest(today=today):
+                period = reporting.build_feature_usage_window(first, "Asia/Kolkata", current_day=today)
+                self.assertEqual(period.start_day, first)
+                self.assertEqual(period.start_utc, datetime(2025, 9, 24, 18, 30, tzinfo=timezone.utc))
+                self.assertEqual(period.end_day, today)
+                self.assertEqual(period.end_utc, window(today.isoformat(), today.isoformat()).end_utc)
+        with self.assertRaises(ValueError):
+            reporting.build_feature_usage_window(date(2026, 11, 26), "Asia/Kolkata", current_day=date(2026, 11, 25))
+
+    async def test_feature_loader_discovers_inception_and_uses_current_local_date(self):
+        conn = AsyncMock()
+        conn.scalar.return_value = date(2025, 9, 25)
+        engine = MagicMock()
+        engine.connect.return_value.__aenter__ = AsyncMock(return_value=conn)
+        engine.connect.return_value.__aexit__ = AsyncMock(return_value=False)
+        engine.dispose = AsyncMock()
+        rows = [{"event_date": date(2025, 9, 25), "event_key": "rewards.balance", "usage_count": 1}]
+        actual_datetime = datetime
+        with patch.object(reporting, "create_async_engine", return_value=engine), \
+             patch.object(reporting, "table_exists", AsyncMock(return_value=True)), \
+             patch.object(reporting, "fetch_all", AsyncMock(return_value=rows)) as fetch, \
+             patch.object(reporting, "datetime", wraps=actual_datetime) as clock:
+            clock.now.side_effect = lambda tz: actual_datetime(2026, 11, 24, 20, tzinfo=timezone.utc).astimezone(tz)
+            period, data = await reporting.load_monthly_feature_data("postgresql+asyncpg://test", "Asia/Kolkata")
+        self.assertIs(data, rows)
+        self.assertEqual(period.start_day, date(2025, 9, 25))
+        self.assertEqual(period.end_day, date(2026, 11, 25))
+        first_query, first_params = conn.scalar.call_args.args
+        self.assertIn("MIN(event_date)", str(first_query))
+        self.assertIn("event_date <= :end_day", str(first_query))
+        self.assertEqual(first_params["end_day"], date(2026, 11, 25))
+        self.assertEqual(first_params["feature_keys"], list(reporting.FEATURE_EVENTS))
+        self.assertEqual(first_params["result_methods"], list(reporting.FEATURE_RESULT_METHODS))
+        count_query, count_params = fetch.call_args.args[1:]
+        self.assertIn("event_date >= :start_day", count_query)
+        self.assertIn("event_date <= :end_day", count_query)
+        self.assertEqual(count_params["start_day"], date(2025, 9, 25))
+        self.assertEqual(count_params["end_day"], date(2026, 11, 25))
+        self.assertEqual(count_params["feature_keys"], reporting.MONTHLY_FEATURE_KEYS)
+        engine.dispose.assert_awaited_once()
+
+    async def test_feature_loader_handles_missing_table_and_no_recorded_counts(self):
+        for exists in (False, True):
+            with self.subTest(table_exists=exists):
+                conn = AsyncMock()
+                conn.scalar.return_value = None
+                engine = MagicMock()
+                engine.connect.return_value.__aenter__ = AsyncMock(return_value=conn)
+                engine.connect.return_value.__aexit__ = AsyncMock(return_value=False)
+                engine.dispose = AsyncMock()
+                with patch.object(reporting, "create_async_engine", return_value=engine), \
+                     patch.object(reporting, "table_exists", AsyncMock(return_value=exists)), \
+                     patch.object(reporting, "fetch_all", AsyncMock()) as fetch:
+                    result = await reporting.load_monthly_feature_data("postgresql+asyncpg://test", "Asia/Kolkata")
+                self.assertEqual(result, (None, []))
+                fetch.assert_not_awaited()
+                self.assertEqual(conn.scalar.await_count, int(exists))
+                engine.dispose.assert_awaited_once()
+
+    def test_feature_workbook_shows_tracking_period_independently_of_daily_period(self):
+        selected = window("2026-11-25", "2026-11-25")
+        monthly = [
+            {"event_date": date(2025, 9, 25), "mobile_number": "001234567890", "event_key": "rewards.balance", "usage_count": 2},
+            {"event_date": date(2026, 11, 25), "mobile_number": "001234567890", "event_key": "rewards.tier", "usage_count": 1},
+        ]
+        feature_period = reporting.build_feature_usage_window(date(2025, 9, 25), "Asia/Kolkata", current_day=date(2026, 11, 25))
+        _, content = reporting.build_excel_report(report_data(), selected, ytd_data(), monthly, monthly_window=feature_period)
+        workbook = load_workbook(BytesIO(content))
+        ws = workbook["Monthly Feature Usage"]
+        self.assertEqual(ws["A1"].value, "Monthly Feature Usage (Since Tracking Began)")
+        self.assertEqual(ws["A2"].value, "Period: 2025-09-25 to 2026-11-25")
+        self.assertEqual([ws.cell(row=row, column=1).value for row in (7, 8)], ["Sep-25", "Nov-26"])
+        self.assertEqual([ws.cell(row=row, column=4).value for row in (7, 8)], [2, 1])
+        self.assertEqual(workbook["Report Summary"]["A2"].value, "Period: 2026-11-25")
+        self.assertEqual(workbook["YTD KPI Report"]["C1"].value, "Period: 2026-01-01 to 2026-11-25")
+
+    def test_feature_workbook_does_not_invent_a_start_date_when_no_counts_exist(self):
+        _, content = reporting.build_excel_report(report_data(), window(), ytd_data())
+        ws = load_workbook(BytesIO(content))["Monthly Feature Usage"]
+        self.assertIn("No feature usage recorded through", ws["A2"].value)
+
     async def test_main_loads_ytd_data_for_excel_without_sending_in_dry_run(self):
         args = argparse.Namespace(
             from_date=None, to_date=None, date="2026-09-10", yesterday=False,
@@ -228,11 +312,13 @@ class YtdKpiReportTests(unittest.IsolatedAsyncioTestCase):
             to=None, excel_output=None, subject_prefix="Test",
         )
         daily, ytd = report_data(), ytd_data()
+        feature_period = reporting.build_feature_usage_window(date(2025, 9, 25), "Asia/Kolkata", current_day=date(2026, 11, 25))
         with patch.object(reporting, "parse_args", return_value=args), \
              patch.object(reporting, "setup_logging"), \
              patch.dict(reporting.os.environ, {"DATABASE_URL": "postgresql+asyncpg://test"}), \
              patch.object(reporting, "load_report_data", AsyncMock(return_value=daily)) as load, \
              patch.object(reporting, "load_ytd_report_data", AsyncMock(return_value=ytd)) as load_ytd, \
+             patch.object(reporting, "load_monthly_feature_data", AsyncMock(return_value=(feature_period, []))) as load_monthly, \
              patch.object(reporting, "build_excel_report", return_value=("test.xlsx", b"test")) as build, \
              patch.object(reporting, "send_email") as send, patch("builtins.print"):
             await reporting.async_main()
@@ -242,6 +328,9 @@ class YtdKpiReportTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(load_ytd.call_args.args[1].start_day, date(2026, 1, 1))
         self.assertEqual(load_ytd.call_args.args[1].end_day, date(2026, 9, 10))
         self.assertIs(build.call_args.args[2], ytd)
+        load_monthly.assert_awaited_once()
+        self.assertEqual(load_monthly.call_args.args[1], "Asia/Kolkata")
+        self.assertIs(build.call_args.kwargs["monthly_window"], feature_period)
         send.assert_not_called()
 
 

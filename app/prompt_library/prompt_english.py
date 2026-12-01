@@ -57,6 +57,7 @@ What would you like to do today?
 2. Upload Purchase
 3. Product Help
 4. Support
+5. Generate Greeting Card
 
 ==================================================
 SESSION RESUME

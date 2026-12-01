@@ -98,6 +98,11 @@ class GreetingRequest(BaseModel):
     name: str | None = Field(default=None, max_length=120, description="Recipient's name")
     number: str | None = Field(default=None, max_length=40, description="Recipient's mobile number")
     enterprise: str | None = Field(default=None, max_length=160, description="Recipient's business or enterprise name")
+    previous_usage_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$", description="Usage ID of the existing card being refined; omit for new cards")
+    trigger_message_id: int | None = Field(default=None, gt=0, description="Saved incoming chat message ID, if this request comes from chat")
+    trigger_message: str | None = Field(default=None, max_length=20000, description="Exact triggering text for external callers without a saved chat message")
+    actor_mobile_number: str | None = Field(default=None, max_length=40, description="Requesting user's mobile; distinct from the number printed on the card")
+    language: str | None = Field(default=None, max_length=20)
 
     @model_validator(mode="after")
     def _festival_or_template(self) -> "GreetingRequest":
@@ -118,6 +123,7 @@ class AvailableTemplate(BaseModel):
 
 
 class GreetingResponse(BaseModel):
+    usage_id: str
     image_url: str
     mime_type: str
     width: int

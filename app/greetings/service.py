@@ -276,9 +276,8 @@ async def seed_festivals(db: AsyncSession) -> None:
 
 
 
-def render_template(t: Template, values: dict[str, str | None]) -> bytes:
-    """Renders to JPEG bytes in memory using the exact styles, fonts, colors,
-    and field boxes designed and saved in the Template Studio frontend."""
+def prepare_render_values(values: dict[str, str | None]) -> dict[str, str]:
+    """Shared text/phone normalization for rendering and its usage snapshot."""
     from greeting_renderer.layout import to_title_camel_case
 
     cleaned = {}
@@ -288,14 +287,20 @@ def render_template(t: Template, values: dict[str, str | None]) -> bytes:
         else:
             cleaned[k] = clean_text(v)
 
-    has_phone = bool(cleaned.get("number"))
-    if has_phone:
+    if cleaned.get("number"):
         raw_num = cleaned["number"]
         digits = "".join(c for c in str(raw_num) if c.isdigit())
         if len(digits) == 12 and digits.startswith("91"):
             cleaned["number"] = f"+91 {digits[2:7]} {digits[7:]}"
         elif len(digits) == 10:
             cleaned["number"] = f"+91 {digits[:5]} {digits[5:]}"
+    return cleaned
+
+
+def render_template(t: Template, values: dict[str, str | None]) -> bytes:
+    """Render JPEG using the styles and fields saved in Template Studio."""
+    cleaned = prepare_render_values(values)
+    has_phone = bool(cleaned.get("number"))
 
     raw_fields = t.fields or []
     fields: list[TextField] = []

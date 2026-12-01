@@ -326,18 +326,24 @@ def build_ytd_window(window: DateWindow) -> DateWindow:
     )
 
 
-def build_monthly_window(window: DateWindow) -> DateWindow:
-    """Month to date, from 1st of the report month to end_day."""
-    start_day = window.end_day.replace(day=1)
+def build_feature_usage_window(
+    first_tracked_day: date, timezone_name: str, *, current_day: date | None = None,
+) -> DateWindow:
+    """All recorded feature history through today in the reporting timezone."""
+    tz = resolve_timezone(timezone_name)
+    end_day = current_day if current_day is not None else datetime.now(tz).date()
+    if first_tracked_day > end_day:
+        raise ValueError("The first tracked feature date cannot be in the future")
     local_start = datetime.combine(
-        start_day, time.min, tzinfo=resolve_timezone(window.timezone_name)
+        first_tracked_day, time.min, tzinfo=tz
     )
+    local_end = datetime.combine(end_day + timedelta(days=1), time.min, tzinfo=tz)
     return DateWindow(
-        start_day=start_day,
-        end_day=window.end_day,
-        timezone_name=window.timezone_name,
+        start_day=first_tracked_day,
+        end_day=end_day,
+        timezone_name=timezone_name,
         start_utc=local_start.astimezone(timezone.utc),
-        end_utc=window.end_utc,
+        end_utc=local_end.astimezone(timezone.utc),
     )
 
 
@@ -672,7 +678,7 @@ async def load_ytd_report_data(database_url: str, window: DateWindow) -> dict[st
     }
 
 
-# -- Monthly Feature Usage (month-to-date) ------------------------------------
+# -- Monthly Feature Usage (tracking inception through today) -----------------
 
 # Column definitions for the monthly sheet.
 # Each entry: (header_label, list_of_event_keys_to_sum)
@@ -691,15 +697,34 @@ MONTHLY_FEATURE_KEYS = sorted(
 
 
 async def load_monthly_feature_data(
-    database_url: str, window: DateWindow
-) -> list[dict[str, Any]]:
-    """Load per-mobile, per-day feature usage counts for the monthly window."""
+    database_url: str, timezone_name: str,
+) -> tuple[DateWindow | None, list[dict[str, Any]]]:
+    """Discover tracking inception and load daily/mobile counts through today.
+
+    Inception comes from actual successful/failed feature events across all
+    tracked features, not a month boundary or the selected daily report date.
+    """
+    today = datetime.now(resolve_timezone(timezone_name)).date()
     engine = create_async_engine(database_url, pool_pre_ping=True)
     try:
         async with engine.connect() as conn:
             if not await table_exists(conn, "chatbot_feature_usage_events"):
-                return []
-            return await fetch_all(
+                return None, []
+            first_tracked_day = await conn.scalar(text("""
+                SELECT MIN(event_date)
+                FROM chatbot_feature_usage_events
+                WHERE detection_method = ANY(:result_methods)
+                  AND event_key = ANY(:feature_keys)
+                  AND event_date <= :end_day
+            """), {
+                "result_methods": list(FEATURE_RESULT_METHODS),
+                "feature_keys": list(FEATURE_EVENTS),
+                "end_day": today,
+            })
+            if first_tracked_day is None:
+                return None, []
+            feature_window = build_feature_usage_window(first_tracked_day, timezone_name, current_day=today)
+            rows = await fetch_all(
                 conn,
                 """
                 SELECT
@@ -718,10 +743,11 @@ async def load_monthly_feature_data(
                 {
                     "result_methods": list(FEATURE_RESULT_METHODS),
                     "feature_keys": MONTHLY_FEATURE_KEYS,
-                    "start_day": window.start_day,
-                    "end_day": window.end_day,
+                    "start_day": feature_window.start_day,
+                    "end_day": feature_window.end_day,
                 },
             )
+            return feature_window, rows
     finally:
         await engine.dispose()
 
@@ -1181,6 +1207,7 @@ def _append_excel_table(ws, title: str, headers: list[str], rows: list[list[Any]
 def build_excel_report(
     report: dict[str, Any], window: DateWindow, ytd_report: dict[str, Any],
     monthly_feature_rows: list[dict[str, Any]] | None = None,
+    *, monthly_window: DateWindow | None = None,
 ) -> tuple[str, bytes]:
     try:
         from openpyxl import Workbook
@@ -1263,19 +1290,21 @@ def build_excel_report(
     ws_ytd.merge_cells("A1:B1")
     ws_ytd.row_dimensions[1].height = 30
 
-    # -- Monthly Feature Usage sheet (month-to-date) --------------------------
-    monthly_window = build_monthly_window(window)
-    monthly_period = (
-        f"{monthly_window.start_day.isoformat()} to "
-        f"{monthly_window.end_day.isoformat()}"
-    )
+    # -- Monthly Feature Usage sheet (tracking inception through today) -------
+    if monthly_feature_rows and monthly_window is None:
+        raise ValueError("Feature usage rows require their actual tracking period")
+    if monthly_window is not None:
+        monthly_period = f"{monthly_window.start_day.isoformat()} to {monthly_window.end_day.isoformat()}"
+    else:
+        today = datetime.now(resolve_timezone(window.timezone_name)).date()
+        monthly_period = f"No feature usage recorded through {today.isoformat()}"
     mtd_headers, mtd_rows = build_monthly_feature_usage_sheet(
         monthly_feature_rows or []
     )
     ws_mtd = workbook.create_sheet("Monthly Feature Usage")
     ws_mtd.cell(
         row=1, column=1,
-        value="Monthly Feature Usage (Month-to-Date)",
+        value="Monthly Feature Usage (Since Tracking Began)",
     )
     ws_mtd.cell(row=2, column=1, value=f"Period: {monthly_period}")
     ws_mtd.cell(row=3, column=1, value=f"Timezone: {window.timezone_name}")
@@ -1487,20 +1516,18 @@ async def async_main() -> None:
         ytd_window.end_day,
     )
     ytd_report = await load_ytd_report_data(database_url, ytd_window)
-    monthly_window = build_monthly_window(window)
-    logger.info(
-        "Loading monthly feature data | start_day=%s | end_day=%s",
-        monthly_window.start_day,
-        monthly_window.end_day,
-    )
-    monthly_feature_rows = await load_monthly_feature_data(
-        database_url, monthly_window
+    logger.info("Loading feature usage from the first recorded feature date through today")
+    monthly_window, monthly_feature_rows = await load_monthly_feature_data(
+        database_url, window.timezone_name
     )
     logger.info(
-        "Monthly feature data loaded | rows=%s", len(monthly_feature_rows)
+        "Monthly feature data loaded | start_day=%s | end_day=%s | rows=%s",
+        monthly_window.start_day if monthly_window else None,
+        monthly_window.end_day if monthly_window else None,
+        len(monthly_feature_rows),
     )
     excel_filename, excel_bytes = build_excel_report(
-        report, window, ytd_report, monthly_feature_rows
+        report, window, ytd_report, monthly_feature_rows, monthly_window=monthly_window
     )
     logger.info(
         "Excel report generated | filename=%s | size_bytes=%s",
@@ -1528,6 +1555,10 @@ async def async_main() -> None:
         print(f"Recipients: {', '.join(recipients) if recipients else '(none)'}")
         print(f"Subject: {subject}")
         print(f"Excel attachment: {excel_filename} ({len(excel_bytes)} bytes)")
+        if monthly_window is not None:
+            print(f"Monthly feature usage period: {monthly_window.start_day} to {monthly_window.end_day}")
+        else:
+            print("Monthly feature usage: no recorded feature events yet")
         logger.info("KPI report dry run completed")
         return
 

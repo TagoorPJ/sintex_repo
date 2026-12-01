@@ -429,7 +429,7 @@ class FeatureUsageTests(unittest.IsolatedAsyncioTestCase):
         workbook = load_workbook(BytesIO(content))
         self.assertEqual(
             workbook.sheetnames,
-            ["Mobile Feature Usage", "Report Summary", "YTD KPI Report"],
+            ["Mobile Feature Usage", "Report Summary", "YTD KPI Report", "Monthly Feature Usage"],
         )
         summary_tables = reporting.build_report_summary_tables(data, window)
         summary_titles = [title for title, _, _ in summary_tables]

@@ -8,6 +8,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import joinedload
 
 from app.database import AsyncSessionLocal
+from app.analytics.feature_usage_tracker import get_feature_usage_context
+from app.greetings.usage import GreetingAttempt, InvalidGreetingRevision, start_attempt
 from app.models import Asset, Conversation, Festival, Template, User
 from app.utils.logger import get_logger
 from app.utils.wati_client import send_session_image
@@ -158,6 +160,7 @@ async def generate_festival_greeting(
     name: str,
     number: Optional[str] = None,
     language: Optional[str] = None,
+    previous_usage_id: Optional[str] = None,
 ) -> str:
     """
     Creates a personalised festival greeting card image and delivers it directly to the
@@ -174,34 +177,72 @@ async def generate_festival_greeting(
     - name (string, required): User's full name to print on the card (MANDATORY).
     - number (string, optional): Mobile number to send to and print on the card.
     - language (string, optional): Language for the response message ('english', 'hindi', 'hinglish', 'marathi').
+    - previous_usage_id (string, optional): For a refinement ONLY, copy usage_id from
+      COLLECTED_DATA.last_greeting_usage or a previous tool result. Omit for a new
+      card, including another card for the same festival. Never invent this ID.
 
     Returns:
     JSON string with "status": "success", "message", and details.
     """
-    logger.info(f"[GREETING TOOL] festival={festival} | enterprise={enterprise} | name={name} | number={number} | language={language}")
+    context = get_feature_usage_context()
+    try:
+        attempt = await start_attempt(
+            source="chatbot_tool", context=context, previous_usage_id=previous_usage_id,
+            requested_details=dict(festival=festival, enterprise=enterprise, name=name,
+                                   number=number, language=language, previous_usage_id=previous_usage_id),
+        )
+    except Exception:
+        logger.exception("[greeting_usage] could not persist attempt; action stopped")
+        return json.dumps({"status": "error", "code": "usage_tracking_unavailable",
+                           "message": "Sorry, I couldn't create your greeting card right now. Please try again in a moment."})
+    try:
+        result = await _generate_greeting(festival, enterprise, name, number, language, attempt)
+    except InvalidGreetingRevision as exc:
+        result = {"status": "error", "code": "invalid_revision", "message": str(exc)}
+    except Exception:
+        logger.exception("[GREETING TOOL ERROR] usage_id=%s", attempt.id)
+        result = {"status": "error", "code": "generation_failed",
+                  "message": "Sorry, I couldn't create your greeting card right now. Please try again in a moment."}
+    # The client-facing success result must survive a final analytics write outage
+    # after WhatsApp has accepted the file. The durable pending row flags that gap.
+    send_result = result.pop("_send_result", None)
+    try:
+        await attempt.finish(success=result.get("status") == "success",
+                             code=result.get("code"), send_result=send_result,
+                             message=result.get("message") if result.get("status") != "success" else None)
+    except Exception:
+        logger.exception("[greeting_usage] final write failed | usage_id=%s", attempt.id)
+    result["usage_id"] = attempt.id
+    return json.dumps(result)
+
+
+async def _generate_greeting(
+    festival: str, enterprise: str, name: str, number: str | None,
+    language: str | None, attempt: GreetingAttempt,
+) -> dict:
 
     from greeting_renderer.layout import clean_text, to_title_camel_case
     clean_enterprise = clean_text(enterprise)
     clean_name = to_title_camel_case(name)
 
     if not clean_enterprise or clean_enterprise.lower() in ("none", "null", "n/a", "undefined", ""):
-        return json.dumps({
+        return {
             "status": "error",
             "code": "missing_firm_name",
             "message": f"To create your personalized {festival} greeting card, please tell me your Firm / Shop Name."
-        })
+        }
 
     if not clean_name or clean_name.lower() in ("none", "null", "n/a", "undefined", ""):
-        return json.dumps({
+        return {
             "status": "error",
             "code": "missing_name",
             "message": f"To create your personalized {festival} greeting card, please tell me your Full Name."
-        })
+        }
 
     async with AsyncSessionLocal() as db:
         if not number:
-            user_res = await db.scalars(select(User.mobile_number).order_by(User.id.desc()))
-            number = user_res.first()
+            # Use this request's caller, never the most recently registered user.
+            number = attempt.context.get("mobile_number")
 
         user_lang = (language or "").lower().strip()
         if not user_lang and number:
@@ -242,11 +283,11 @@ async def generate_festival_greeting(
 
         if matched_festival is None:
             available_str = f" Greetings are currently available for: {', '.join(labels)}." if labels else " No festival greetings are currently available."
-            return json.dumps({
+            return {
                 "status": "error",
                 "code": "festival_not_found",
                 "message": f"Sorry, I couldn't find a greeting matching '{festival}'.{available_str}"
-            })
+            }
 
         template = await template_for_festival(db, matched_festival.id)
         if template is None or not template.is_live:
@@ -254,28 +295,30 @@ async def generate_festival_greeting(
                 template = live[0]
             else:
                 available_str = f" Greetings are available for: {', '.join(labels)}." if labels else ""
-                return json.dumps({
+                return {
                     "status": "error",
                     "code": "no_active_template",
                     "message": f"There is no active greeting card template for {matched_festival.label} yet.{available_str}"
-                })
+                }
+
+        values = {"name": clean_name, "number": number, "enterprise": clean_enterprise}
+        await attempt.select_template(template, values, user_lang)
 
         try:
             # 1. Render JPEG directly in memory
-            card_bytes = render_template(template, {
-                "name": clean_name,
-                "number": number,
-                "enterprise": clean_enterprise,
-            })
+            card_bytes = render_template(template, values)
+            await attempt.rendered(len(card_bytes))
 
             # 2. Also stash card for preview link fallback
             token = storage.stash_card(card_bytes)
             base_url = (greeting_settings.public_base_url or "http://localhost:8000").rstrip("/")
             image_url = f"{base_url}/api/cards/{token}.jpg"
-            festival_name = matched_festival.label
+            # Record and describe the actual template if a fallback was selected.
+            festival_name = template.festival.label if template.festival else matched_festival.label
 
             # 3. Direct WhatsApp dispatch via WATI sendSessionFile
             wati_delivered = False
+            wati_result = None
             if number:
                 fest_emojis = _festival_emojis(festival_name)
                 if user_lang == "hindi":
@@ -287,11 +330,16 @@ async def generate_festival_greeting(
 
                 wati_result = await send_session_image(
                     file_bytes=card_bytes,
-                    file_name=f"{matched_festival.id}_greeting.jpg",
+                    file_name=f"{template.festival_id}_greeting.jpg",
                     phone=number,
                     caption=caption_text,
                 )
                 wati_delivered = bool(wati_result.get("ok"))
+                try:
+                    await attempt.sent(wati_result)
+                except Exception:
+                    # Preserve an accepted send and retry recording at finish.
+                    logger.exception("[greeting_usage] send checkpoint failed | usage_id=%s", attempt.id)
                 logger.info(f"[GREETING TOOL WATI] delivered={wati_delivered} | phone={number}")
 
             reply_message = _format_greeting_reply(
@@ -303,17 +351,19 @@ async def generate_festival_greeting(
                 language=user_lang,
             )
 
-            return json.dumps({
+            return {
                 "status": "success",
                 "image_url": image_url,
                 "festival": festival_name,
                 "template_name": template.name,
                 "wati_delivered": wati_delivered,
+                "_send_result": wati_result,
                 "message": reply_message,
-            })
+            }
         except Exception as exc:
             logger.error(f"[GREETING TOOL ERROR] {str(exc)}", exc_info=True)
-            return json.dumps({
+            return {
                 "status": "error",
+                "code": "generation_failed",
                 "message": "Sorry, I couldn't create your greeting card right now. Please try again in a moment."
-            })
+            }

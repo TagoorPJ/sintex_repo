@@ -24,6 +24,7 @@ from app.utils.evolve_member_validator import (
     validate_member_by_mobile,
 )
 from app.analytics.feature_usage_tracker import bind_feature_usage_context
+from app.greetings.usage import latest_greeting
 
 logger = get_logger(__name__)
 
@@ -1082,6 +1083,12 @@ async def chat_endpoint(
         except Exception:
             legacy_match_results = ""
     prefill["match_results_json"] = legacy_match_results
+
+    try:
+        prefill["last_greeting_usage"] = await latest_greeting(user.id, conversation.id)
+    except Exception:
+        logger.exception("[greeting_usage] could not load previous card")
+        prefill["last_greeting_usage"] = None
 
     flow = "registration" if conversation.stage == ConversationStage.REGISTRATION_FLOW else "default"
 

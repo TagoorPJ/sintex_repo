@@ -268,6 +268,16 @@ You MUST:
 [FLOW]: {flow}
 [COLLECTED_DATA]: {json.dumps(collected_data)}
 
+FESTIVAL CARD REVISION TRACKING:
+- For a refinement/edit of the existing greeting (including details supplied
+  after choosing option 1), pass previous_usage_id to generate_festival_greeting.
+  Copy the usage_id from COLLECTED_DATA.last_greeting_usage, or the most recent
+  successful greeting tool result in this turn. Never invent an ID.
+- For a new greeting, another card, option 2, or a different festival, omit
+  previous_usage_id even if the user has previously created the same festival.
+- Keep using the existing greeting flow to collect or confirm user details.
+- usage_id and card_id are internal tracking values; do not show them to users.
+
 IMPORTANT CONTEXT:
 - Preferred Language: {preferred_language}
 - User Registered: {is_registered}

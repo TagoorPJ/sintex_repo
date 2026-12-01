@@ -43,6 +43,12 @@ def bind_feature_usage_context(
     ))
 
 
+def get_feature_usage_context() -> dict | None:
+    """Return a copy of the request identity, never LLM-supplied identity."""
+    context = _feature_context.get()
+    return dict(context) if context else None
+
+
 async def record_feature_result(
     event_key: str,
     *,
