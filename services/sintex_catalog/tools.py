@@ -5,11 +5,22 @@ Decorated with @tool for direct binding in app/chatbot.py.
 
 from __future__ import annotations
 import json
-from typing import Any, Dict, List, Optional
+from typing import Any, List, Optional
 from langchain.tools import tool
+
+from app.analytics.feature_events import PRODUCT_HELP_EVENT_KEY
+from app.analytics.feature_usage_tracker import record_feature_result
+
 from .service import SintexCatalogService
 
 _service = SintexCatalogService()
+
+
+async def _lookup_response(result: dict[str, Any], *, indent: int | None = 2) -> str:
+    response = json.dumps(result, ensure_ascii=False, indent=indent)
+    await record_feature_result(PRODUCT_HELP_EVENT_KEY, success=result.get("status") != "error")
+    return response
+
 
 @tool("query_sintex_catalog")
 async def query_sintex_catalog(
@@ -56,7 +67,7 @@ async def query_sintex_catalog(
         # Case 1: Comparison between multiple models
         if compare_models and len(compare_models) > 1:
             res = _service.compare_tanks(compare_models)
-            return json.dumps(res, ensure_ascii=False, indent=2)
+            return await _lookup_response(res)
 
         # Case 2: Dimension / Space clearance constraint
         if max_height_mm or max_width_or_diameter_mm or max_length_mm:
@@ -67,12 +78,12 @@ async def query_sintex_catalog(
                 min_capacity_litres=capacity_litres,
                 tank_shape=tank_shape
             )
-            return json.dumps(res, ensure_ascii=False, indent=2)
+            return await _lookup_response(res)
 
         # Case 3: Specific Model Lookup (Tanks or Pipes)
         if model_name:
             res = _service.get_tank_details(model_name, capacity_litres=capacity_litres)
-            return json.dumps(res, ensure_ascii=False, indent=2)
+            return await _lookup_response(res)
 
         # Case 4: Group Filter by Features, Warranty, Color, or Capacity
         res = _service.filter_tanks(
@@ -81,10 +92,10 @@ async def query_sintex_catalog(
             color=color,
             capacity_litres=capacity_litres
         )
-        return json.dumps(res, ensure_ascii=False, indent=2)
+        return await _lookup_response(res)
 
     except Exception as e:
-        return json.dumps({"status": "error", "message": str(e)}, ensure_ascii=False)
+        return await _lookup_response({"status": "error", "message": str(e)}, indent=None)
 
 
 @tool("query_sintex_pipes")
@@ -124,16 +135,16 @@ async def query_sintex_pipes(
                 pipe_type=pipe_type,
                 joint_type=joint_type
             )
-            return json.dumps(res, ensure_ascii=False, indent=2)
+            return await _lookup_response(res)
 
         res = _service.filter_pipes(
             pipe_type=pipe_type,
             joint_type=joint_type,
             feature=feature
         )
-        return json.dumps(res, ensure_ascii=False, indent=2)
+        return await _lookup_response(res)
     except Exception as e:
-        return json.dumps({"status": "error", "message": str(e)}, ensure_ascii=False)
+        return await _lookup_response({"status": "error", "message": str(e)}, indent=None)
 
 
 @tool("get_sintex_knowledge")
@@ -160,9 +171,9 @@ async def get_sintex_knowledge(topic: Optional[str] = None) -> str:
     """
     try:
         res = _service.get_domain_knowledge(topic=topic)
-        return json.dumps(res, ensure_ascii=False, indent=2)
+        return await _lookup_response(res)
     except Exception as e:
-        return json.dumps({"status": "error", "message": str(e)}, ensure_ascii=False)
+        return await _lookup_response({"status": "error", "message": str(e)}, indent=None)
 
 
 sintex_tools = [query_sintex_catalog, query_sintex_pipes, get_sintex_knowledge]

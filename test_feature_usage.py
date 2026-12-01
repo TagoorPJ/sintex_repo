@@ -38,6 +38,7 @@ try:
     events = importlib.import_module("app.analytics.feature_events")
     observability = importlib.import_module("app.utils.observability")
     rag = importlib.import_module("app.tools.sintex_rag_tool")
+    catalog = importlib.import_module("services.sintex_catalog.tools")
     qr = importlib.import_module("app.api.routes.qr_capture")
 finally:
     for name, original in original_modules.items():
@@ -278,6 +279,52 @@ class FeatureUsageTests(unittest.IsolatedAsyncioTestCase):
             await rag.sintex_rag_tool.coroutine("product help")
             record.assert_not_awaited()
 
+    async def test_catalog_and_document_search_share_one_product_help_event(self):
+        tracker.bind_feature_usage_context(
+            user_id=1,
+            conversation_id=2,
+            message_id=3,
+            mobile_number="test",
+            user_message="Tell me about Sintex Pure",
+        )
+        db = AsyncMock()
+        factory = MagicMock()
+        factory.return_value.__aenter__ = AsyncMock(return_value=db)
+        factory.return_value.__aexit__ = AsyncMock(return_value=False)
+        client = AsyncMock()
+        client.post.return_value = response({"chunks": [{"text": "Tank details", "source": "test"}]})
+        http_factory = MagicMock()
+        http_factory.return_value.__aenter__ = AsyncMock(return_value=client)
+        http_factory.return_value.__aexit__ = AsyncMock(return_value=False)
+
+        with patch.object(tracker, "AsyncSessionLocal", factory), patch.object(
+            rag, "RAG_API_URL", "https://example.invalid"
+        ), patch.object(rag.httpx, "AsyncClient", http_factory):
+            result = json.loads(await catalog.query_sintex_catalog.ainvoke({"model_name": "Sintex Pure"}))
+            self.assertEqual(result["data"]["name"], "Sintex Pure")
+            db.execute.assert_awaited_once()
+            await catalog.query_sintex_pipes.ainvoke({"model_name": "Sintex SWRX"})
+            await catalog.get_sintex_knowledge.ainvoke({"topic": "ratloc"})
+            await rag.sintex_rag_tool.ainvoke({"question": "Tell me about Sintex Pure"})
+            self.assertEqual(db.execute.await_count, 4)
+
+            for call in db.execute.await_args_list:
+                statement = call.args[0]
+                params = statement.compile().params
+                self.assertEqual(params["message_id"], 3)
+                self.assertEqual(params["event_key"], events.PRODUCT_HELP_EVENT_KEY)
+                self.assertEqual(params["event_name"], "Product Help")
+                self.assertEqual(params["detection_method"], events.COMPLETION_DETECTION_METHOD)
+                self.assertIn("ON CONFLICT (message_id, event_key) DO NOTHING", str(statement))
+
+            with patch.object(catalog._service, "get_tank_details", side_effect=ValueError("Lookup failed")):
+                result = json.loads(await catalog.query_sintex_catalog.ainvoke({"model_name": "Sintex Pure"}))
+            self.assertEqual(result, {"status": "error", "message": "Lookup failed"})
+            self.assertEqual(
+                db.execute.await_args.args[0].compile().params["detection_method"],
+                events.FAILURE_DETECTION_METHOD,
+            )
+
     async def test_qr_records_success_and_failed_response(self):
         user = types.SimpleNamespace(id=7, mobile_number="9999999999")
         conversation = types.SimpleNamespace(id=8, language="english")
@@ -358,6 +405,14 @@ class FeatureUsageTests(unittest.IsolatedAsyncioTestCase):
             datetime(2026, 9, 6, tzinfo=timezone.utc),
             datetime(2026, 9, 7, tzinfo=timezone.utc),
         )
+        def fetch_rows(_conn, sql, _params):
+            if "FROM chatbot_feature_usage_events" not in sql:
+                return []
+            row = {"event_key": events.PRODUCT_HELP_EVENT_KEY, "usage_count": 2}
+            if "event_date AS day" in sql:
+                return [dict(row, day=window.start_day, unique_users=1)]
+            return [dict(row, mobile_number="test")]
+
         with patch.object(
             reporting, "create_async_engine", return_value=engine
         ), patch.object(
@@ -365,24 +420,34 @@ class FeatureUsageTests(unittest.IsolatedAsyncioTestCase):
         ), patch.object(
             reporting, "table_columns", AsyncMock(return_value=set())
         ), patch.object(
-            reporting, "fetch_all", AsyncMock(return_value=[])
+            reporting, "fetch_all", AsyncMock(side_effect=fetch_rows)
         ) as fetch:
-            await reporting.load_report_data("postgresql+asyncpg://test", window)
+            report = await reporting.load_report_data("postgresql+asyncpg://test", window)
             feature_calls = [
                 call
                 for call in fetch.call_args_list
                 if "FROM chatbot_feature_usage_events" in call.args[1]
             ]
             self.assertEqual(len(feature_calls), 2)
+            self.assertIn("GROUP BY event_date, event_key", feature_calls[0].args[1])
+            self.assertIn("GROUP BY mobile_number, event_key", feature_calls[1].args[1])
             for call in feature_calls:
                 self.assertIn("detection_method = ANY(:result_methods)", call.args[1])
                 self.assertIn("COUNT(*) AS usage_count", call.args[1])
+                self.assertNotIn("event_name", call.args[1])
                 self.assertNotIn("AS success_count", call.args[1])
                 self.assertNotIn("AS failure_count", call.args[1])
                 self.assertEqual(
                     set(call.args[2]["result_methods"]),
                     {"completed_action", "failed_action"},
                 )
+
+        self.assertEqual(report["feature_usage_rows"][0]["event_name"], "Product Help")
+        self.assertEqual(report["feature_usage_rows"][0]["unique_users"], 1)
+        headers, rows = reporting.build_mobile_feature_usage_sheet(report)
+        self.assertEqual(headers.count("Product Help"), 1)
+        self.assertNotIn("Product Help: RAG Search", headers)
+        self.assertEqual(rows[0][headers.index("Product Help")], 2)
 
         data = {
             key: []

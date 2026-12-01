@@ -533,8 +533,6 @@ async def load_report_data(
                     SELECT
                         event_date AS day,
                         event_key,
-                        event_name,
-                        flow_name,
                         COUNT(DISTINCT user_id) AS unique_users,
                         COUNT(*) AS usage_count,
                         STRING_AGG(DISTINCT detection_method, ', ' ORDER BY detection_method) AS detection_methods
@@ -543,8 +541,7 @@ async def load_report_data(
                       AND event_key = ANY(:feature_keys)
                       AND event_date >= :start_day
                       AND event_date <= :end_day
-                    GROUP BY event_date, event_key, event_name, flow_name
-                    ORDER BY event_date, flow_name, event_name
+                    GROUP BY event_date, event_key
                     """,
                     {
                         "result_methods": list(FEATURE_RESULT_METHODS),
@@ -553,20 +550,24 @@ async def load_report_data(
                         "end_day": window.end_day,
                     },
                 )
+                for row in feature_usage_rows:
+                    row["event_name"], row["flow_name"] = FEATURE_EVENTS[row["event_key"]]
+                feature_usage_rows.sort(key=lambda row: (row["day"], row["flow_name"], row["event_name"]))
+
                 mobile_feature_usage_rows = await fetch_all(
                     conn,
                     """
                     SELECT
                         mobile_number,
-                        event_name,
+                        event_key,
                         COUNT(*) AS usage_count
                     FROM chatbot_feature_usage_events
                     WHERE detection_method = ANY(:result_methods)
                       AND event_key = ANY(:feature_keys)
                       AND event_date >= :start_day
                       AND event_date <= :end_day
-                    GROUP BY mobile_number, event_name
-                    ORDER BY mobile_number, event_name
+                    GROUP BY mobile_number, event_key
+                    ORDER BY mobile_number, event_key
                     """,
                     {
                         "result_methods": list(FEATURE_RESULT_METHODS),
@@ -575,6 +576,8 @@ async def load_report_data(
                         "end_day": window.end_day,
                     },
                 )
+                for row in mobile_feature_usage_rows:
+                    row["event_name"] = FEATURE_EVENTS[row["event_key"]][0]
 
     finally:
         await engine.dispose()

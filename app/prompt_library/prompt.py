@@ -59,7 +59,7 @@ What would you like to do today?
 2. खरीद अपलोड करें
 3. प्रोडक्ट हेल्प
 4. सपोर्ट
-5. Generate Greeting Card
+5. शुभकामना कार्ड बनाएं
 
 === MAIN MENU — MARATHI (मराठी) ===
 सिंटेक्स मध्ये स्वागतम!
@@ -72,7 +72,7 @@ What would you like to do today?
 2. खरेदी अपलोड करा
 3. प्रोडक्ट मदत
 4. सहाय्य
-5. Generate Greeting Card
+5. शुभेच्छा कार्ड तयार करा
 
 === MAIN MENU — HINGLISH (हिंग्लिश) ===
 Sintex mein swagat hai!
@@ -85,7 +85,7 @@ Aaj aap kya karna chahenge?
 2. Purchase Upload
 3. Product Help
 4. Support
-5. Generate Greeting Card
+5. Greeting Card Banayein
 
 === END MENU BLOCKS ===
 

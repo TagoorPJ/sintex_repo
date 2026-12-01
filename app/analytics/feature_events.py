@@ -1,5 +1,8 @@
 """Feature categories and their Evolve API signals."""
 
+# Keep the existing key so historical document searches count as Product Help.
+PRODUCT_HELP_EVENT_KEY = "product_help.rag_search"
+
 FEATURE_EVENTS = {
     "rewards.balance": ("Rewards: Balance Check", "My Rewards"),
     "rewards.tier": ("Rewards: Tier Status", "My Rewards"),
@@ -9,7 +12,7 @@ FEATURE_EVENTS = {
     "upload.create_claim": ("Upload Purchase: Claim Created", "Upload Purchase"),
     "upload.claim_status": ("Upload Purchase: Claim Status", "Upload Purchase"),
     "support.ticket": ("Support: Ticket Raised", "Support"),
-    "product_help.rag_search": ("Product Help: RAG Search", "Product Help"),
+    PRODUCT_HELP_EVENT_KEY: ("Product Help", "Product Help"),
 }
 
 COMPLETION_DETECTION_METHOD = "completed_action"

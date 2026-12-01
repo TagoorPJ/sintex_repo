@@ -123,7 +123,7 @@ Aaj aap kya karna chahenge?
 2. Purchase Upload
 3. Product Help
 4. Support
-5. Generate Greeting Card
+5. Greeting Card Banayein
 
 ==================================================
 SESSION RESUME
