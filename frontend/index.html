@@ -10,6 +10,14 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
     <title>Greeting Templates</title>
     <script>
+      // Anchor relative build assets at Studio, including on nested routes.
+      var studioPath = window.location.pathname.match(/^(.*?\/studio)(?:\/|$)/);
+      if (studioPath) {
+        var base = document.createElement('base');
+        base.href = window.location.origin + studioPath[1] + '/';
+        document.head.prepend(base);
+      }
+
       // set theme before first paint so there's no flash. keep in sync with src/app/theme.ts
       try {
         var m = localStorage.getItem('greeting-theme') || 'system';

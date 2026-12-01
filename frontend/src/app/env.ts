@@ -52,7 +52,8 @@ export function getStudioBase(): string {
       return p.slice(0, idx + '/studio'.length);
     }
   }
-  return (import.meta.env.BASE_URL || '/studio').replace(/\/$/, '');
+  const base = import.meta.env.BASE_URL || '/studio';
+  return base === './' ? '' : base.replace(/\/$/, '');
 }
 
 export function studioAssetUrl(path: string): string {

@@ -96,7 +96,8 @@ export function useTemplateSave() {
         useEditor.getState().set({ saveState: 'saved' });
         clearTimeout(savedTimer.current);
         savedTimer.current = setTimeout(() => useEditor.getState().set({ saveState: 'idle' }), 1500);
-        if (!templateId) navigate(`/templates/${t.id}`, { replace: true });
+        // a newly created template returns to the templates list
+        if (!templateId) navigate('/templates', { replace: true });
         return t;
       } catch (e) {
         useEditor.getState().set({ saveState: 'error' });

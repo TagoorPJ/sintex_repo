@@ -8,6 +8,7 @@ export default defineConfig(({ mode }) => {
   const backend = env.VITE_BACKEND_URL || env.PUBLIC_BASE_URL || 'http://127.0.0.1:8010';
 
   return {
+    base: './',
     plugins: [react(), tailwindcss()],
     resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
     server: {

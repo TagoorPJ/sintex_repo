@@ -143,137 +143,13 @@ async def live_templates(db: AsyncSession) -> list[Template]:
 
 
 async def seed_festivals(db: AsyncSession) -> None:
-    """Seed festival categories and ensure default active templates exist."""
-    # 1. Seed festivals
+    """Seed festival categories. Templates are created by admins in the Studio."""
     res = await db.scalars(select(Festival.id))
     existing = set(res.all())
     for order, (fid, label, aliases) in enumerate(SEED):
         if fid not in existing:
             db.add(Festival(id=fid, label=label, aliases=aliases, sort_order=order))
     await db.commit()
-
-    # 2. Migrate existing templates and assets from SQLite if present
-    from pathlib import Path
-    import json
-    sqlite_path = Path("D:/sintex_template_feature/backend/data/greetings.db")
-    if sqlite_path.exists():
-        try:
-            import sqlite3
-            s_conn = sqlite3.connect(sqlite_path)
-            s_conn.row_factory = sqlite3.Row
-            s_cur = s_conn.cursor()
-
-            s_cur.execute("SELECT * FROM assets")
-            for a_row in s_cur.fetchall():
-                a_dict = dict(a_row)
-                asset_id = a_dict["id"]
-                existing_asset = await db.get(Asset, asset_id)
-                if not existing_asset:
-                    new_asset = Asset(
-                        id=asset_id,
-                        file_name=a_dict.get("file_name", "image.jpg"),
-                        mime_type=a_dict.get("mime_type", "image/jpeg"),
-                        bytes=a_dict.get("bytes", 0),
-                        width=a_dict.get("width", 1080),
-                        height=a_dict.get("height", 1620),
-                        storage_key=a_dict.get("storage_key", f"assets/{asset_id}.jpg"),
-                    )
-                    db.add(new_asset)
-            await db.commit()
-
-            tmpl_res = await db.scalars(select(Template.id))
-            existing_templates = set(tmpl_res.all())
-
-            s_cur.execute("SELECT * FROM templates")
-            for t_row in s_cur.fetchall():
-                t_dict = dict(t_row)
-                t_id = t_dict["id"]
-                if t_id not in existing_templates:
-                    raw_fields = t_dict.get("fields")
-                    fields_data = json.loads(raw_fields) if isinstance(raw_fields, str) else (raw_fields or [])
-                    new_tmpl = Template(
-                        id=t_id,
-                        name=t_dict.get("name", "Greeting Template"),
-                        festival_id=t_dict.get("festival_id"),
-                        is_active=bool(t_dict.get("is_active", 1)),
-                        version=t_dict.get("version", 1),
-                        canvas_width=t_dict.get("canvas_width", 1080),
-                        canvas_height=t_dict.get("canvas_height", 1620),
-                        background_asset_id=t_dict.get("background_asset_id"),
-                        fields=fields_data,
-                    )
-                    db.add(new_tmpl)
-            await db.commit()
-            s_conn.close()
-        except Exception:
-            pass
-
-    # 3. Ensure a default active Diwali template exists so rendering works out of the box
-    diwali_tmpl = await template_for_festival(db, "diwali")
-    refined_fields = [
-        {
-            "id": "firm_name",
-            "kind": "variable",
-            "variable": "enterprise",
-            "label": "Enterprise / Firm Name",
-            "box": {"x": 180, "y": 1255, "width": 720},
-            "style": {"fontFamily": "poppins", "fontWeight": 700, "fontSize": 44, "color": "#8B0000", "align": "center", "shadow": False, "textCase": "upper", "lineHeight": 1.2, "letterSpacing": 0},
-            "fit": {"minFontSize": 24, "maxLines": 1},
-            "whenEmpty": {"mode": "hide", "text": ""}
-        },
-        {
-            "id": "user_name",
-            "kind": "variable",
-            "variable": "name",
-            "label": "User Name",
-            "box": {"x": 180, "y": 1325, "width": 720},
-            "style": {"fontFamily": "poppins", "fontWeight": 600, "fontSize": 36, "color": "#1A1A1A", "align": "center", "shadow": False, "textCase": "title", "lineHeight": 1.2, "letterSpacing": 0},
-            "fit": {"minFontSize": 20, "maxLines": 1},
-            "whenEmpty": {"mode": "hide", "text": ""}
-        },
-        {
-            "id": "user_phone",
-            "kind": "variable",
-            "variable": "number",
-            "label": "Mobile Number",
-            "box": {"x": 180, "y": 1390, "width": 720},
-            "style": {"fontFamily": "poppins", "fontWeight": 500, "fontSize": 26, "color": "#4B5563", "align": "center", "shadow": False, "textCase": "none", "lineHeight": 1.2, "letterSpacing": 0},
-            "fit": {"minFontSize": 18, "maxLines": 1},
-            "whenEmpty": {"mode": "hide", "text": ""}
-        }
-    ]
-    festivals_to_ensure = [
-        ("diwali", "diwali_default", "Diwali Festive Card"),
-        ("dussehra", "dussehra_default", "Dussehra Festive Card"),
-        ("pongal", "pongal_default", "Pongal Festive Card"),
-        ("ganesh-chaturthi", "ganesh_chaturthi_default", "Ganesh Chaturthi Festive Card"),
-    ]
-    bg_asset_id = diwali_tmpl.background_asset_id if diwali_tmpl else None
-
-    for f_id, t_id, t_name in festivals_to_ensure:
-        tmpl = await template_for_festival(db, f_id)
-        if not tmpl:
-            t = Template(
-                id=t_id,
-                name=t_name,
-                festival_id=f_id,
-                is_active=True,
-                canvas_width=1080,
-                canvas_height=1620,
-                background_asset_id=bg_asset_id,
-                fields=refined_fields,
-            )
-            db.add(t)
-            await db.commit()
-        else:
-            if not tmpl.fields:
-                tmpl.fields = refined_fields
-            if not tmpl.is_active:
-                tmpl.is_active = True
-            if not tmpl.background_asset_id and bg_asset_id:
-                tmpl.background_asset_id = bg_asset_id
-            await db.commit()
-
 
 
 def prepare_render_values(values: dict[str, str | None]) -> dict[str, str]:

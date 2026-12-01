@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { createBrowserRouter, Navigate, RouterProvider } from 'react-router';
 import { Toaster } from 'sonner';
 import { AuthGate } from './app/AuthGate';
+import { getStudioBase } from './app/env';
 import { initTheme } from './app/theme';
 import { TooltipProvider } from './components/ui/Tooltip';
 import { preloadDefaultFonts } from './features/templates/model/fonts';
@@ -18,20 +19,6 @@ initTheme();
 const queryClient = new QueryClient({
   defaultOptions: { queries: { refetchOnWindowFocus: false, retry: 1 } },
 });
-
-export function getStudioBase(): string {
-  if (typeof window !== 'undefined' && (window as any).__ENV__?.STUDIO_BASE) {
-    return (window as any).__ENV__.STUDIO_BASE.replace(/\/$/, '');
-  }
-  if (typeof window !== 'undefined') {
-    const p = window.location.pathname;
-    const idx = p.indexOf('/studio');
-    if (idx !== -1) {
-      return p.slice(0, idx + '/studio'.length);
-    }
-  }
-  return import.meta.env.BASE_URL.replace(/\/$/, '') || '/';
-}
 
 import { RouteErrorBoundary } from './components/RouteErrorBoundary';
 
@@ -53,7 +40,7 @@ const router = createBrowserRouter(
       ],
     },
   ],
-  { basename: getStudioBase() },
+  { basename: getStudioBase() || '/' },
 );
 
 createRoot(document.getElementById('root')!).render(

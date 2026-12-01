@@ -13,6 +13,7 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.templating import Jinja2Templates
 
 from sqlalchemy import text
@@ -157,7 +158,24 @@ if studio_path:
             return FileResponse(idx)
         return JSONResponse(status_code=404, content={"detail": "Studio index not found"})
 
-    app.mount("/studio", StaticFiles(directory=studio_path, html=True), name="studio")
+    class SPAStaticFiles(StaticFiles):
+        """Serve index.html for unknown paths so client-side routes survive a reload."""
+
+        async def get_response(self, path, scope):
+            try:
+                response = await super().get_response(path, scope)
+            except StarletteHTTPException as exc:
+                if exc.status_code != 404:
+                    raise
+                response = None
+            if response is None or response.status_code == 404:
+                # Don't mask genuinely missing assets (js/css/images/etc.)
+                if "." in Path(path).name:
+                    raise StarletteHTTPException(status_code=404)
+                return await super().get_response("index.html", scope)
+            return response
+
+    app.mount("/studio", SPAStaticFiles(directory=studio_path, html=True), name="studio")
 
 # ─── CORS ─────────────────────────────────────────────────────────────────────
 
