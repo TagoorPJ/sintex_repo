@@ -1,7 +1,7 @@
 from __future__ import annotations
 from datetime import datetime
 from typing import Optional, Dict, Any, List
-from pydantic import BaseModel, field_validator, model_validator
+from pydantic import BaseModel, PrivateAttr, field_validator, model_validator
 
 
 # ─── Request ────────────────────────────────────────────────────────────────
@@ -12,6 +12,7 @@ class ChatRequest(BaseModel):
     message: Optional[str] = None   # optional — user may send image only with no text
     language: Optional[str] = None
     attachment: Optional[str] = None
+    reply_with_audio: bool = False
 
     @field_validator("mobile_number")
     @classmethod
@@ -55,7 +56,9 @@ class TokenUsageSchema(BaseModel):
 
 
 class ChatResponse(BaseModel):
-    conversation_id: int
+    _used_product_lookup: bool = PrivateAttr(default=False)
+
+    conversation_id: Optional[int]
     response: str
     history: List[Dict[str, Optional[Any]]]
     status: str
@@ -64,6 +67,7 @@ class ChatResponse(BaseModel):
     target_language: Optional[str] = None
     user_id_evolve: Optional[str] = None
     user_id_evolve_present: bool = False
+    audio_reply_accepted: Optional[bool] = None
 
 
 # ─── DB read schemas ─────────────────────────────────────────────────────────

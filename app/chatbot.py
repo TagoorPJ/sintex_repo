@@ -259,6 +259,12 @@ You MUST:
         # ── DEALER FLOW STATE INSTRUCTION ────────────────────────────────────
         dealer_flow_instruction = _build_dealer_flow_instruction(dealer_flow_stage)
         base_prompt = get_system_prompt(preferred_language)
+        base_prompt += (
+            "\nFor tank catalogue counts and complete lists, use query_sintex_catalog. "
+            "Count the entries you actually list and label any subset. When listing every catalogue entry, "
+            "list Underground Water Tanks - Sumps and Underground Water Tanks (FRP) separately. "
+            "Call the total catalogue entries when it includes sewage treatment plants.\n"
+        )
 
         system_message = SystemMessage(
             content=base_prompt + f"""

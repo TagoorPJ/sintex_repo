@@ -34,6 +34,48 @@ logger = get_logger(__name__)
 WATI_TIMEOUT = float(os.getenv("WATI_TIMEOUT", "60"))
 
 
+async def download_voice_media(
+    client: httpx.AsyncClient, *, base: str, token: str, file_name: str,
+) -> bytes:
+    """Download a WATI media key with a bounded in-memory buffer."""
+    max_size = 5 * 1024 * 1024
+    content = bytearray()
+    async with client.stream(
+        "GET", f"{base.rstrip('/')}/api/v1/getMedia",
+        headers={"Authorization": token}, params={"fileName": file_name},
+    ) as response:
+        response.raise_for_status()
+        async for chunk in response.aiter_bytes(chunk_size=64 * 1024):
+            if len(content) + len(chunk) > max_size:
+                raise ValueError("WATI voice file exceeds the download limit")
+            content.extend(chunk)
+    return bytes(content)
+
+
+async def send_session_audio(
+    client: httpx.AsyncClient, *, base: str, token: str, recipient: str, audio: bytes,
+) -> bool:
+    """Upload Ogg/Opus to WATI as a native WhatsApp voice note."""
+    response = await client.post(
+        f"{base.rstrip('/')}/api/v1/sendSessionFile/{recipient}",
+        headers={"Authorization": token},
+        params={"voice": "true"},
+        files={"file": ("reply.ogg", audio, "audio/ogg")},
+    )
+    if 400 <= response.status_code < 500 and response.status_code != 408:
+        logger.warning("WATI declined the voice reply (HTTP %s)", response.status_code)
+        return False
+    response.raise_for_status()
+    try:
+        body = response.json()
+    except ValueError:
+        return True
+    if isinstance(body, dict) and any(body.get(key) is False for key in ("result", "success", "ok")):
+        logger.warning("WATI declined the voice reply")
+        return False
+    return True
+
+
 async def send_session_document(
     *,
     file_path: str,

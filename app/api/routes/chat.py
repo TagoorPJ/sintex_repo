@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,6 +26,7 @@ from app.utils.evolve_member_validator import (
 )
 from app.analytics.feature_usage_tracker import bind_feature_usage_context
 from app.greetings.usage import latest_greeting
+from app.voice_audio import VoiceInputError, send_voice_reply, summarize_product_voice_reply, transcribe_wati_voice
 
 logger = get_logger(__name__)
 
@@ -277,8 +279,25 @@ _LANG_REPLY_MAP: dict[str, str] = {
 }
 
 
-def _parse_language_reply(message: str) -> str | None:
-    return _LANG_REPLY_MAP.get(message.strip().lower())
+_VOICE_INPUT_RETRY = {
+    "english": "I couldn't understand the voice note. Please send a clear recording of 30 seconds or less, or type your message.",
+    "hindi": "वॉइस नोट समझ नहीं आया। कृपया 30 सेकंड तक का साफ़ वॉइस नोट भेजें या अपना मैसेज लिखें।",
+    "marathi": "व्हॉइस नोट समजली नाही. कृपया 30 सेकंदांपर्यंतची स्पष्ट व्हॉइस नोट पाठवा किंवा तुमचा मेसेज लिहा.",
+    "hinglish": "Voice note samajh nahi aaya. Please 30 seconds tak ka clear voice note bhejein ya message type karein.",
+}
+_SPOKEN_LANGUAGE_CHOICES = {
+    "one": "1", "एक": "1", "two": "2", "दो": "2", "दोन": "2",
+    "three": "3", "तीन": "3", "four": "4", "चार": "4",
+    "इंग्लिश": "english", "इंग्रजी": "english", "हिंग्लिश": "hinglish", "हिंगलिश": "hinglish",
+}
+
+
+def _parse_language_reply(message: str, *, voice_input: bool = False) -> str | None:
+    choice = message.strip().lower()
+    if voice_input:
+        choice = choice.rstrip(".!?। ")
+        choice = _SPOKEN_LANGUAGE_CHOICES.get(choice, choice)
+    return _LANG_REPLY_MAP.get(choice)
 
 
 @router.post("", response_model=ChatResponse, status_code=status.HTTP_200_OK)
@@ -286,6 +305,63 @@ async def chat_endpoint(
     request: ChatRequest,
     http_request: Request,
     db: AsyncSession = Depends(get_db),
+) -> ChatResponse:
+    voice_file_name = None
+    if request.message and re.fullmatch(
+        r"(?:data/audios/[^/\r\n]+|[^\s/\\:]+)\.opus", request.message, re.IGNORECASE,
+    ):
+        voice_file_name = request.message
+    attachment = _sanitize_attachment(request.attachment)
+    if not voice_file_name and attachment and attachment.lower().endswith((".opus", ".ogg")):
+        voice_file_name = attachment
+    if voice_file_name:
+        try:
+            transcript, detected_language = await transcribe_wati_voice(voice_file_name)
+        except VoiceInputError:
+            return ChatResponse(
+                conversation_id=None,
+                response=_VOICE_INPUT_RETRY.get(request.language or "english", _VOICE_INPUT_RETRY["english"]),
+                history=[],
+                status="voice_input_error",
+                audio_reply_accepted=False if request.reply_with_audio else None,
+            )
+        bare_number = transcript.rstrip(".!?। ")
+        if bare_number.isdecimal():
+            transcript = "".join(str(int(char)) for char in bare_number)
+        request = request.model_copy(update={
+            "message": transcript,
+            "language": request.language or detected_language,
+            "attachment": None,
+        })
+
+    reply = await process_chat(
+        request, db, scanner_base_url=_resolve_scanner_base_url(http_request), voice_input=bool(voice_file_name),
+    )
+    if request.reply_with_audio:
+        language = request.language or "english"
+        try:
+            if reply.conversation_id is not None:
+                conversation = await crud.get_conversation_by_id(db, reply.conversation_id)
+                if conversation and conversation.language:
+                    language = conversation.language
+        except Exception as exc:
+            logger.warning("Voice reply could not load the conversation language (%s)", type(exc).__name__)
+        await db.close()
+        spoken_reply = reply.response
+        if reply._used_product_lookup:
+            spoken_reply = await summarize_product_voice_reply(
+                chatbot_orchestrator.llm, question=request.message or "", reply=spoken_reply, language=language,
+            )
+        reply.audio_reply_accepted = await send_voice_reply(request.mobile_number, spoken_reply, language)
+    return reply
+
+
+async def process_chat(
+    request: ChatRequest,
+    db: AsyncSession,
+    *,
+    scanner_base_url: str,
+    voice_input: bool = False,
 ) -> ChatResponse:
 
     logger.info(f"[/chat][mobile={request.mobile_number}] incoming payload: {request.model_dump()}")
@@ -546,7 +622,7 @@ async def chat_endpoint(
         lang_reply: str | None = None
 
         if conversation.stage == ConversationStage.LANGUAGE_PENDING:
-            lang_reply = _parse_language_reply(user_message)
+            lang_reply = _parse_language_reply(user_message, voice_input=voice_input)
             if lang_reply:
                 await crud.set_conversation_language(
                     db=db, conversation_id=conversation.id, language=lang_reply
@@ -936,7 +1012,7 @@ async def chat_endpoint(
         mobile_number=user.mobile_number,
         raw_state_json=upload_state_json_in,
         last_assistant_message=last_assistant_message,
-        scanner_base_url=_resolve_scanner_base_url(http_request),
+        scanner_base_url=scanner_base_url,
         is_registered=user.is_registered,
         entry_intent=upload_entry_intent,
     )
@@ -1053,7 +1129,7 @@ async def chat_endpoint(
         "force_registration_resume": force_registration_resume,
         "language_change_requested": language_change_requested,
         "target_language": target_language,
-        "scanner_base_url": _resolve_scanner_base_url(http_request),
+        "scanner_base_url": scanner_base_url,
         "whatsapp_number": user.mobile_number,
         "dealer_flow_stage": persisted_dealer_flow_stage,  # ← PASS STAGE TO AGENT
         # WATI sends "NA" (and variants) as a sentinel when no file is attached.
@@ -1286,6 +1362,14 @@ async def chat_endpoint(
         user_id_evolve=user_id_from_tool,
         user_id_evolve_present=True if user_id_from_tool else False
     )
+    if request.reply_with_audio:
+        latest_tool = next(
+            (trace.get("tool_name") for trace in reversed(tool_traces) if trace.get("type") == "tool_result"),
+            None,
+        )
+        chat_response._used_product_lookup = latest_tool in {
+            "sintex_rag_tool", "query_sintex_catalog", "query_sintex_pipes", "get_sintex_knowledge",
+        }
 
     _log_bot_msg(conversation.id, "llm_agent", assistant_reply)
 

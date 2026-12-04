@@ -43,6 +43,9 @@ async def query_sintex_catalog(
     and warranties for all Sintex water tanks from the official catalog.
 
     Use this tool whenever the user asks about:
+    - The total number of tank catalogue entries or a complete list. Call with no filters for the complete catalogue.
+      For a complete numbered list, use one item per returned model. Keep underground Sumps and FRP as separate entries.
+      If showing a subset or grouping models, state the scope and count the entries actually shown.
     - Specific Sintex water tank models (Eterno, Pure, Pure+, Tatva, Trupuf, Neo, Smart, Reno, Titus, Hero, Ace, Classic, ISI, Loft, Sumps, FRP, Community Panel).
     - Specific Sintex pipes and systems (Sintex SWRX, SWRX PRO, Type A, Type B, HotX, CoolX, GroundX, AgriX, ReclaimX).
     - Dimensions: height (mm/in), diameter (mm/in), hatch opening (mm/in), or length/width for loft tanks.
