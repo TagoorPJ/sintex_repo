@@ -23,6 +23,7 @@ __pycache__/
 # Export files in scripts folder
 scripts/export_*
 scripts/export_user_activity_last_month.py
+scripts/get_latest_wati_audio_id.py
 
 # Frontend dependencies and builds
 frontend/node_modules/

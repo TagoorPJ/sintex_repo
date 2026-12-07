@@ -217,7 +217,8 @@ _LANG_CONFIRMATIONS_REGISTERED: dict[str, str] = {
         "1. My Rewards & Tier Update\n"
         "2. Upload Purchase\n"
         "3. Product Help\n"
-        "4. Support"
+        "4. Support\n"
+        "5. Generate Greeting Card"
     ),
     "hindi": (
         "ठीक है! भाषा *हिंदी* में सेट की गई।\n\n"
@@ -227,7 +228,8 @@ _LANG_CONFIRMATIONS_REGISTERED: dict[str, str] = {
         "1. मेरे रिवॉर्ड्स और टियर अपडेट\n"
         "2. खरीद अपलोड करें\n"
         "3. प्रोडक्ट हेल्प\n"
-        "4. सपोर्ट"
+        "4. सपोर्ट\n"
+        "5. शुभकामना कार्ड बनाएं"
     ),
     "marathi": (
         "ठीक आहे! भाषा *मराठी* मध्ये सेट केली.\n\n"
@@ -237,7 +239,8 @@ _LANG_CONFIRMATIONS_REGISTERED: dict[str, str] = {
         "1. माझे रिवॉर्ड्स आणि टियर अपडेट\n"
         "2. खरेदी अपलोड करा\n"
         "3. प्रोडक्ट मदत\n"
-        "4. सहाय्य"
+        "4. सहाय्य\n"
+        "5. शुभेच्छा कार्ड तयार करा"
     ),
     "hinglish": (
         "Theek hai! Language *Hinglish* mein set ki gayi.\n\n"
@@ -247,7 +250,8 @@ _LANG_CONFIRMATIONS_REGISTERED: dict[str, str] = {
         "1. Mere Rewards & Tier Update\n"
         "2. Purchase Upload\n"
         "3. Product Help\n"
-        "4. Support"
+        "4. Support\n"
+        "5. Greeting Card Banayein"
     ),
 }
 
@@ -884,12 +888,13 @@ async def chat_endpoint(
     _msg_stripped = (user_message or "").strip().translate(
         str.maketrans("०१२३४५६७८९", "0123456789")
     )
+    last_was_main_menu = upload_flow_handler._is_main_menu_text(last_assistant_message or "")
     upload_entry_intent: str
 
     # If no upload flow is active and the user is answering a festival greeting prompt,
     # bypass upload flow entirely unless they explicitly asked to upload a purchase.
     is_greeting_reply = False
-    if not current_upload_stage and last_assistant_message:
+    if not current_upload_stage and last_assistant_message and not last_was_main_menu:
         last_lower = last_assistant_message.lower()
         if any(kw in last_lower for kw in ("greeting card", "festival", "personalized card", "shop / business name", "your firm name", "your name", "dussehra", "dassehra", "diwali", "pongal", "ganesh", "त्यौहार", "सण", "refine", "रिफाइन")):
             upload_explicit_kws = ("upload purchase", "purchase upload", "scan qr", "create claim", "claim status", "खरीद अपलोड", "बिल अपलोड")
@@ -906,7 +911,7 @@ async def chat_endpoint(
     elif (
         not current_upload_stage
         and _msg_stripped == "2"
-        and upload_flow_handler._is_main_menu_text(last_assistant_message or "")
+        and last_was_main_menu
     ):
         upload_entry_intent = "open_submenu"
         logger.info(f"{log_ctx} [UPLOAD INTENT] deterministic main-menu pick: open_submenu")
