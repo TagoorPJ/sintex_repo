@@ -57,6 +57,7 @@ class TokenUsageSchema(BaseModel):
 
 class ChatResponse(BaseModel):
     _used_product_lookup: bool = PrivateAttr(default=False)
+    _reply_language: str | None = PrivateAttr(default=None)
 
     conversation_id: Optional[int]
     response: str

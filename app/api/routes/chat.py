@@ -307,6 +307,7 @@ async def chat_endpoint(
     db: AsyncSession = Depends(get_db),
 ) -> ChatResponse:
     voice_file_name = None
+    detected_language = None
     if request.message and re.fullmatch(
         r"(?:data/audios/[^/\r\n]+|[^\s/\\:]+)\.opus", request.message, re.IGNORECASE,
     ):
@@ -336,11 +337,12 @@ async def chat_endpoint(
 
     reply = await process_chat(
         request, db, scanner_base_url=_resolve_scanner_base_url(http_request), voice_input=bool(voice_file_name),
+        spoken_language=detected_language,
     )
     if request.reply_with_audio:
-        language = request.language or "english"
+        language = reply._reply_language or request.language or "english"
         try:
-            if reply.conversation_id is not None:
+            if not reply._reply_language and reply.conversation_id is not None:
                 conversation = await crud.get_conversation_by_id(db, reply.conversation_id)
                 if conversation and conversation.language:
                     language = conversation.language
@@ -362,6 +364,7 @@ async def process_chat(
     *,
     scanner_base_url: str,
     voice_input: bool = False,
+    spoken_language: str | None = None,
 ) -> ChatResponse:
 
     logger.info(f"[/chat][mobile={request.mobile_number}] incoming payload: {request.model_dump()}")
@@ -867,7 +870,13 @@ async def process_chat(
         conversation.language = target_language
         effective_language = target_language
 
-    final_language = conversation.language or request_language
+    input_language = lang_result.get("input_language")
+    if not isinstance(input_language, str) or input_language not in SUPPORTED_LANGS:
+        input_language = spoken_language if any(char.isalpha() for char in user_message) else None
+    final_language = (
+        (target_language if language_change_requested else None)
+        or input_language or conversation.language or request_language
+    )
 
     logger.info(
         f"{log_ctx} [LANGUAGE] request={request_language} | "
@@ -1086,7 +1095,7 @@ async def process_chat(
 
         _log_bot_msg(conversation.id, "upload_flow", final_reply)
 
-        return ChatResponse(
+        upload_response = ChatResponse(
             conversation_id=conversation.id,
             response=final_reply,
             history=history_payload,
@@ -1096,6 +1105,8 @@ async def process_chat(
             user_id_evolve=None,
             user_id_evolve_present=False,
         )
+        upload_response._reply_language = final_language
+        return upload_response
 
     # Handler chose not to intercept. If it cleared upload-flow state
     # (e.g. user picked option 3 = claim status, which the LLM owns),
@@ -1205,7 +1216,7 @@ async def process_chat(
                 )
 
                 # 🌐 LANGUAGE HANDLING
-                lang = (conversation.language or "english").lower()
+                lang = final_language
 
                 if lang == "hindi":
                     assistant_reply = f"QR कोड स्कैन करने के लिए यह लिंक खोलें:\n{scanner_url}"
@@ -1362,6 +1373,7 @@ async def process_chat(
         user_id_evolve=user_id_from_tool,
         user_id_evolve_present=True if user_id_from_tool else False
     )
+    chat_response._reply_language = final_language
     if request.reply_with_audio:
         latest_tool = next(
             (trace.get("tool_name") for trace in reversed(tool_traces) if trace.get("type") == "tool_result"),

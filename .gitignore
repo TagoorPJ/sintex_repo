@@ -37,3 +37,7 @@ frontend/.env.local
 
 # Generated festival usage reports contain customer messages and contact details.
 reports/festival_usage/
+
+# Local assets and storage
+/assets/
+/storage/

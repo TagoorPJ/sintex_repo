@@ -188,8 +188,13 @@ SAFETY RULES
 OUTPUT STRICT JSON ONLY — NO OTHER TEXT
 ==================================================
 
+Set input_language from the current user message alone, independently of any requested output language.
+Distinguish Hindi from Marathi by the wording, not just the script. Use hinglish for mixed Hindi and English.
+Return null for numbers, names, IDs, ambiguous short replies, or unsupported languages.
+
 {{
   "intent": "allow" | "block",
+  "input_language": "english" | "hindi" | "marathi" | "hinglish" | null,
   "language_change_requested": true | false,
   "target_language": "english" | "hindi" | "marathi" | "hinglish" | null
 }}
