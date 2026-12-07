@@ -451,28 +451,8 @@ FESTIVAL GREETINGS FLOW (STRICT — FIRM NAME & NAME MANDATORY)
 ==================================================
 When the user asks to create, send, or customize a festival greeting card (e.g. "greeting card", "festival wishes", "send me a card", "greetings"):
 
-STEP 1 — ASK USER TO SELECT FESTIVAL (FIRST):
-If the user has not named or selected a festival:
-Show these four shortcuts and let the user also type a festival name.
-DO NOT ask for Firm Name or Name yet! DO NOT call generate_festival_greeting!
-Reply with:
-"Please select a festival for your greeting card:
-
-1️⃣ Dussehra
-2️⃣ Diwali
-3️⃣ Pongal
-4️⃣ Ganesh Chaturthi
-
-Reply with the festival name or number (1, 2, 3 or 4)."
-
-STEP 2 — AFTER FESTIVAL IS SELECTED, ASK FOR FIRM NAME AND USER NAME:
-When the user selects a festival (e.g. they reply "1", "2", "3", "4", "Dussehra", "Dassehra", "Diwali", "Pongal", "Ganesh Chaturthi", or if they already explicitly named a festival in their initial message like "Send me a Diwali greeting card"):
-Map the selection to the festival:
-- "1" or "dussehra" / "dassehra" ➔ Dussehra
-- "2" or "diwali" ➔ Diwali
-- "3" or "pongal" ➔ Pongal
-- "4" or "ganesh" / "ganesh chaturthi" ➔ Ganesh Chaturthi
-
+First, check the live festival options using list_active_greeting_festivals as described in MENU ROUTING.
+Once the user selects a currently available festival, continue with the personalization details below.
 Store the selected festival, and ask the user for their Firm Name and Name:
 "Great! To personalize your *{Festival}* greeting card, please share:
 1. Your Firm Name (Shop / Business Name)
@@ -518,10 +498,11 @@ STEP 3 — HANDLING USER REPLIES (REFINE OR CREATE ANOTHER CARD):
 
 2. IF USER WANTS TO CREATE ANOTHER CARD (e.g. user replies "2", "create another", "new card", or names a festival like "Dussehra", "Diwali", "Pongal", "Ganesh Chaturthi"):
    - If they name a festival (e.g. "Pongal"):
+     Verify this festival with list_active_greeting_festivals before continuing.
      Ask them: "Great! Would you like to use the same details (*{Firm Name}*, *{Name}*) for your {New Festival} card, or would you like to use different details?"
      If they confirm or provide new details, IMMEDIATELY call generate_festival_greeting!
    - If they reply "2" or "create another" without naming a festival:
-     Show the 4 festival options (1. Dussehra, 2. Diwali, 3. Pongal, 4. Ganesh Chaturthi) and ask them to select.
+     Refresh the festival options with list_active_greeting_festivals and ask the user to select from the result.
    - Do NOT treat "2" as main-menu "Upload Purchase" when the previous message was a festival greeting card!
 
 

@@ -5,12 +5,11 @@ import json
 from typing import Optional
 from langchain.tools import tool
 from sqlalchemy import select
-from sqlalchemy.orm import joinedload
 
 from app.database import AsyncSessionLocal
 from app.analytics.feature_usage_tracker import get_feature_usage_context
 from app.greetings.usage import GreetingAttempt, InvalidGreetingRevision, start_attempt
-from app.models import Asset, Conversation, Festival, Template, User
+from app.models import Conversation, Festival, User
 from app.utils.logger import get_logger
 from app.utils.wati_client import send_session_image
 from app.greetings import storage
@@ -153,6 +152,23 @@ def _format_greeting_reply(
             )
 
 
+@tool("list_active_greeting_festivals")
+async def list_active_greeting_festivals() -> dict:
+    """List festivals with active, ready greeting card templates in menu order."""
+    try:
+        async with AsyncSessionLocal() as db:
+            templates = await live_templates(db)
+            festivals = [
+                {"id": t.festival.id, "label": t.festival.label, "aliases": t.festival.aliases or []}
+                for t in templates
+                if t.festival is not None
+            ]
+    except Exception:
+        logger.exception("Could not load active greeting card templates")
+        return {"status": "error", "code": "greeting_availability_unavailable"}
+    return {"status": "success", "festivals": festivals}
+
+
 @tool("generate_festival_greeting")
 async def generate_festival_greeting(
     festival: str,
@@ -164,7 +180,7 @@ async def generate_festival_greeting(
 ) -> str:
     """
     Creates a personalised festival greeting card image and delivers it directly to the
-    user's WhatsApp chat via WATI (specifically for Dussehra, Diwali, Pongal, Ganesh Chaturthi, etc.).
+    user's WhatsApp chat via WATI using the selected festival's active template.
 
     CRITICAL RULES:
     - BOTH 'enterprise' (Firm Name) and 'name' (User's Name) are STRICTLY MANDATORY.
@@ -172,7 +188,7 @@ async def generate_festival_greeting(
     - If the user has not yet provided their Firm Name and Name, you MUST ask the user for them first before calling this tool.
 
     Parameters:
-    - festival (string, required): Festival name (e.g. 'Dussehra', 'Diwali', 'Pongal', 'Ganesh Chaturthi').
+    - festival (string, required): Festival ID from list_active_greeting_festivals.
     - enterprise (string, required): Business, shop, or firm name to print on the card (MANDATORY).
     - name (string, required): User's full name to print on the card (MANDATORY).
     - number (string, optional): Mobile number to send to and print on the card.
@@ -266,21 +282,6 @@ async def _generate_greeting(
         fest_res = await db.scalars(select(Festival))
         matched_festival = match(festival or "", list(fest_res.all()))
 
-        # Smart fallback: if festival is generic (like 'fest', 'festival', 'card', 'greeting') or matching failed,
-        # seamlessly default to the currently active festival template (e.g. Diwali)
-        if matched_festival is None:
-            clean_fest = (festival or "").lower().strip()
-            if clean_fest in ("fest", "festival", "festive", "card", "greeting", "greetings", "wishes", "wish", "general", "any", ""):
-                if live and live[0].festival:
-                    matched_festival = live[0].festival
-            if matched_festival is None and live:
-                for t in live:
-                    if t.festival and (clean_fest in t.festival.id.lower() or clean_fest in t.festival.label.lower()):
-                        matched_festival = t.festival
-                        break
-            if matched_festival is None and live and live[0].festival:
-                matched_festival = live[0].festival
-
         if matched_festival is None:
             available_str = f" Greetings are currently available for: {', '.join(labels)}." if labels else " No festival greetings are currently available."
             return {
@@ -291,15 +292,12 @@ async def _generate_greeting(
 
         template = await template_for_festival(db, matched_festival.id)
         if template is None or not template.is_live:
-            if live:
-                template = live[0]
-            else:
-                available_str = f" Greetings are available for: {', '.join(labels)}." if labels else ""
-                return {
-                    "status": "error",
-                    "code": "no_active_template",
-                    "message": f"There is no active greeting card template for {matched_festival.label} yet.{available_str}"
-                }
+            available_str = f" Greetings are available for: {', '.join(labels)}." if labels else " No festival greetings are currently available."
+            return {
+                "status": "error",
+                "code": "no_active_template",
+                "message": f"There is no active greeting card template for {matched_festival.label} yet.{available_str}"
+            }
 
         values = {"name": clean_name, "number": number, "enterprise": clean_enterprise}
         await attempt.select_template(template, values, user_lang)
@@ -313,7 +311,6 @@ async def _generate_greeting(
             token = storage.stash_card(card_bytes)
             base_url = (greeting_settings.public_base_url or "http://localhost:8000").rstrip("/")
             image_url = f"{base_url}/api/cards/{token}.jpg"
-            # Record and describe the actual template if a fallback was selected.
             festival_name = template.festival.label if template.festival else matched_festival.label
 
             # 3. Direct WhatsApp dispatch via WATI sendSessionFile
