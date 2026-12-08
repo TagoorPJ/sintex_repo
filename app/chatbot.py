@@ -18,7 +18,7 @@ from typing_extensions import TypedDict
 from app.tools.user_info_tool import submit_user_registration
 from app.utils.helpers import truncate_messages, get_current_time_str
 from app.utils.logger import get_logger
-from app.utils.token_tracker import TokenUsage, log_token_usage
+from app.utils.token_tracker import CachedPromptCallback, TokenUsage, log_token_usage
 from app.tools.rewards_tool import rewards_tool
 from app.tools.reward_statement_tool import reward_statement_tool
 from app.tools.find_dealer_tool import find_dealer_tool
@@ -322,16 +322,22 @@ IMPORTANT CONTEXT:
         )
 
         try:
+            cache_usage = CachedPromptCallback()
             with get_openai_callback() as cb:
-                result = await self.agent.ainvoke({"messages": state["messages"]})
+                result = await self.agent.ainvoke(
+                    {"messages": state["messages"]},
+                    config={"callbacks": [cache_usage]},
+                )
 
             state["token_usage"] = {
                 "prompt": cb.prompt_tokens,
+                "cached_prompt": cache_usage.tokens,
                 "completion": cb.completion_tokens,
                 "total": cb.total_tokens,
             }
             log_token_usage(conv_id, TokenUsage(
                 prompt=cb.prompt_tokens,
+                cached_prompt=cache_usage.tokens,
                 completion=cb.completion_tokens,
                 total=cb.total_tokens,
             ))
@@ -492,6 +498,7 @@ IMPORTANT CONTEXT:
             "is_complete": is_complete,
             "token_usage": {
                 "prompt": token_usage.get("prompt", 0),
+                "cached_prompt": token_usage.get("cached_prompt", 0),
                 "completion": token_usage.get("completion", 0),
                 "total": token_usage.get("total", 0),
             },

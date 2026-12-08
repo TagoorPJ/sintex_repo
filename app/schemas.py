@@ -50,6 +50,7 @@ class ChatRequest(BaseModel):
 
 class TokenUsageSchema(BaseModel):
     prompt_tokens: int = 0
+    cached_prompt_tokens: int = 0
     completion_tokens: int = 0
     total_tokens: int = 0
 
@@ -97,6 +98,7 @@ class MessageSchema(BaseModel):
     sender: str
     message: str
     prompt_tokens: int = 0
+    cached_prompt_tokens: int = 0
     completion_tokens: int = 0
     total_tokens: int = 0
     created_at: datetime

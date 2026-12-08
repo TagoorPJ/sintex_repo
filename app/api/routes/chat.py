@@ -37,6 +37,7 @@ def _format_history_payload(history_rows: list) -> list[dict[str, Any]]:
             "sender": r.sender,
             "message": r.message,
             "prompt_tokens": getattr(r, "prompt_tokens", 0),
+            "cached_prompt_tokens": getattr(r, "cached_prompt_tokens", 0),
             "completion_tokens": getattr(r, "completion_tokens", 0),
             "total_tokens": getattr(r, "total_tokens", 0),
             "created_at": (
@@ -1245,6 +1246,7 @@ async def chat_endpoint(
     is_complete = agent_result.get("is_complete", False)
     token_usage = agent_result.get("token_usage", {}) or {}
     prompt_tokens = token_usage.get("prompt", 0)
+    cached_prompt_tokens = token_usage.get("cached_prompt", 0)
     completion_tokens = token_usage.get("completion", 0)
     total_tokens = token_usage.get("total", 0)
 
@@ -1256,6 +1258,7 @@ async def chat_endpoint(
         sender="assistant",
         message=assistant_reply,
         prompt_tokens=prompt_tokens,
+        cached_prompt_tokens=cached_prompt_tokens,
         completion_tokens=completion_tokens,
         total_tokens=total_tokens,
     )
@@ -1283,6 +1286,7 @@ async def chat_endpoint(
         status="active",
         token_usage=TokenUsageSchema(
             prompt_tokens=prompt_tokens,
+            cached_prompt_tokens=cached_prompt_tokens,
             completion_tokens=completion_tokens,
             total_tokens=total_tokens,
         ),

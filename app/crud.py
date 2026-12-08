@@ -287,6 +287,7 @@ async def save_message(
     prompt_tokens: int = 0,
     completion_tokens: int = 0,
     total_tokens: int = 0,
+    cached_prompt_tokens: int = 0,
 ) -> Message:
 
     msg = Message(
@@ -295,6 +296,7 @@ async def save_message(
         sender=sender,
         message=message,
         prompt_tokens=prompt_tokens,
+        cached_prompt_tokens=cached_prompt_tokens,
         completion_tokens=completion_tokens,
         total_tokens=total_tokens,
     )
